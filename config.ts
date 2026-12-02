@@ -19,7 +19,7 @@ export const GNOSIS_RPC_URLS = [
 // shown instead of '-' when every RPC failed
 export const RPC_ERROR = 'RPC error';
 // The cover traffic (CT) nodes of piz-palu, all the nodes of safe 0x75E78c4ef91d567F63c5cBD5c5919e7c40436C00.
-// Tickets they pay count as CT earnings on the watchlist, all others as traffic; editable in the settings.
+// Tickets they pay count as CT earnings on the watchlist, all others as Gnosis VPN or other; editable in the settings.
 export const CT_NODES = [
   '0x02D7D9cA7788E674676f809ac984CBF59E4B6099',
   '0x50EaC8E328847e5389AabB267398386Db7225644',

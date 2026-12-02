@@ -9,6 +9,7 @@ import {
   type ChannelState,
 } from '../src/chain/channelState';
 import type { IndexerDb, Redemption, StoredChannel } from './db';
+import { createPayers } from './payers';
 
 // publicnode, the most capped of the RPCs that scan history, reads at most 10k blocks per eth_getLogs
 const MAX_WINDOW = 10_000;
@@ -88,6 +89,7 @@ export const createSync = ({
   let windowSize = MAX_WINDOW;
   let successes = 0;
   const unknownEvents = new Set<string>();
+  const payers = createPayers({ db, log, stopped: () => stopped });
 
   const state = {
     phase: 'starting' as 'starting' | 'syncing' | 'idle',
@@ -311,6 +313,8 @@ export const createSync = ({
       try {
         const more = await step();
         state.lastError = null;
+        // next to the sync, which does not wait for blokli
+        void payers.refresh(db.getSettings().blokliUrl);
         retryMs = RETRY_MIN_MS;
         if (!more && !stopped) {
           state.phase = 'idle';

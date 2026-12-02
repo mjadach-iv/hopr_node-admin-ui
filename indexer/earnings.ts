@@ -1,4 +1,4 @@
-import type { EarningsBucket, EarningsBucketSize, EarningsSplit } from '../src/indexer/types';
+import type { EarningsBucket, EarningsBucketSize, EarningsSplit, PayerKind } from '../src/indexer/types';
 
 export const BUCKET_SECONDS: Record<EarningsBucketSize, number> = {
   '15m': 15 * 60,
@@ -50,15 +50,16 @@ const offsetsOf = (tz: string) => {
 };
 
 /**
- * Sums the redemptions per bucket and per node: earned, CT being the tickets whose channel source is
- * a CT node, and spent, the tickets the nodes paid. Buckets start on the viewer's clock: days at
- * local midnight, weeks on Monday.
+ * Sums the redemptions per bucket and per node: earned, split by the channel source that paid the
+ * ticket (a CT node first, then what blokli tells about it, see payers.ts), and spent, the tickets
+ * the nodes paid. Buckets start on the viewer's clock: days at local midnight, weeks on Monday.
  */
 export const aggregate = ({
   rows,
   spentRows,
   nodes,
   ctNodes,
+  vpnPayers,
   bucket,
   from,
   to,
@@ -69,6 +70,8 @@ export const aggregate = ({
   // as requested, matched to the rows in lowercase
   nodes: string[];
   ctNodes: string[];
+  // lowercase addresses of the Gnosis VPN exits and clients
+  vpnPayers: Map<string, PayerKind>;
   bucket: EarningsBucketSize;
   from: number;
   to: number;
@@ -94,14 +97,26 @@ export const aggregate = ({
     if (starts.length > MAX_BUCKETS) return { error: `More than ${MAX_BUCKETS} buckets, pick a larger bucket` };
   }
   const indexOf = new Map(starts.map((t, i) => [t, i]));
-  const zero = () => ({ ct: BigInt(0), traffic: BigInt(0), spent: BigInt(0) });
+  const zero = () => ({
+    ct: BigInt(0),
+    vpnExits: BigInt(0),
+    vpnClients: BigInt(0),
+    other: BigInt(0),
+    spent: BigInt(0),
+  });
   const sums = starts.map(zero);
   const keyOf = new Map(nodes.map((node) => [node.toLowerCase(), node]));
   const totals = new Map(nodes.map((node) => [node, zero()]));
   const ct = new Set(ctNodes.map((node) => node.toLowerCase()));
+  const kindOf = (source: string | null) => {
+    if (!source) return 'other';
+    if (ct.has(source)) return 'ct';
+    const kind = vpnPayers.get(source);
+    return kind === 'vpnExit' ? 'vpnExits' : kind === 'vpnClient' ? 'vpnClients' : 'other';
+  };
 
   for (const row of rows) {
-    const kind = row.source && ct.has(row.source) ? 'ct' : 'traffic';
+    const kind = kindOf(row.source);
     const amount = BigInt(row.amount);
     const index = indexOf.get(startOf(row.ts));
     if (index !== undefined) sums[index][kind] += amount;
@@ -118,7 +133,9 @@ export const aggregate = ({
 
   const strings = (sum: ReturnType<typeof zero>): EarningsSplit => ({
     ct: sum.ct.toString(),
-    traffic: sum.traffic.toString(),
+    vpnExits: sum.vpnExits.toString(),
+    vpnClients: sum.vpnClients.toString(),
+    other: sum.other.toString(),
     spent: sum.spent.toString(),
   });
   return {

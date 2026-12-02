@@ -32,16 +32,18 @@ import IconButton from '../../future-hopr-lib-components/Button/IconButton';
 import { SDialog, SDialogContent, SIconButton, TopBar } from '../../future-hopr-lib-components/Modal/styled';
 
 // categorical slots 1 and 2 of the dataviz reference palette, dark steps, validated on --surface
-const TRAFFIC_COLOR = '#3987e5';
+const OTHER_COLOR = '#3987e5';
 const CT_COLOR = '#d95926';
+// the Gnosis VPN pink
+const VPN_COLOR = '#FF4288';
 // what the nodes paid, a greyed blue on top and see-through, so it reads as set apart from the
-// earnings under it. #51617d is at OKLab ΔE 17 from the traffic blue and 25 from CT; faint on the
+// earnings under it. #51617d is at OKLab ΔE 17 from the blue of other and 25 from CT; faint on the
 // surface, so its figures are in the tooltip, the totals and the table as text. The same rgba is used
 // for the bars and every swatch, the legend's included
 const SPENT_COLOR = 'rgba(81, 97, 125, 0.4)';
 // the net loss of a bucket, below the axis
 const LOSS_COLOR = '#ff2a1a';
-const STACK_ORDER = ['ctBar', 'trafficBar', 'spentBar', 'loss'];
+const STACK_ORDER = ['ctBar', 'vpnBar', 'otherBar', 'spentBar', 'loss'];
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -210,7 +212,7 @@ const netOf = (earned: bigint, spent: bigint) => {
   return net > -DUST && net < DUST ? BigInt(0) : net;
 };
 const format = (value: number) => (value === 0 ? '0' : shrinkNumber(String(value)));
-// spent is shown negative, so CT, traffic and spent add up to net
+// spent is shown negative, so CT, Gnosis VPN, other and spent add up to net
 const formatSigned = (value: number) => (value < 0 ? `-${format(-value)}` : format(value));
 
 const formatWhen = (t: number, bucket: EarningsBucketSize) => {
@@ -232,15 +234,18 @@ const formatTick = (t: number, bucket: EarningsBucketSize, severalDays: boolean)
 
 type Point = {
   t: number;
-  traffic: number;
   ct: number;
+  // what Gnosis VPN exits and clients paid, one figure
+  vpn: number;
+  other: number;
   spent: number;
   // from the wei, the sum of the rounded figures may be a hair off 0
   net: number;
-  // the bars: a positive net is as tall as CT, traffic and spent stacked in proportion to their
-  // figures, a negative one hangs under the axis as the loss alone
+  // the bars: a positive net is as tall as CT, Gnosis VPN, other and spent stacked in proportion to
+  // their figures, a negative one hangs under the axis as the loss alone
   ctBar: number;
-  trafficBar: number;
+  vpnBar: number;
+  otherBar: number;
   spentBar: number;
   loss: number;
 };
@@ -272,9 +277,16 @@ const ChartTooltip = ({
       <div className="row">
         <span
           className="swatch"
-          style={{ background: TRAFFIC_COLOR }}
+          style={{ background: VPN_COLOR }}
         />
-        Traffic<span className="value">{format(point.traffic)}</span>
+        Gnosis VPN<span className="value">{format(point.vpn)}</span>
+      </div>
+      <div className="row">
+        <span
+          className="swatch"
+          style={{ background: OTHER_COLOR }}
+        />
+        Other<span className="value">{format(point.other)}</span>
       </div>
       <div className="row">
         <span
@@ -393,8 +405,8 @@ const PeriodControls = ({ period }: { period: ReturnType<typeof usePeriod> }) =>
 
 /**
  * Earnings of nodes over time from the earnings indexer, split into CT (tickets from the CT nodes set
- * on the settings page) and traffic, with what the nodes spent on top, each bar as tall as the net,
- * over the period picked on the title of its section.
+ * on the settings page), Gnosis VPN (tickets from its exits and clients) and other, with what the
+ * nodes spent on top, each bar as tall as the net, over the period picked on the title of its section.
  */
 const EarningsChart = ({
   nodes,
@@ -466,19 +478,23 @@ const EarningsChart = ({
   const points: Point[] = useMemo(
     () =>
       (data?.buckets ?? []).map((b) => {
-        const net = wxHopr(netOf(BigInt(b.ct) + BigInt(b.traffic), BigInt(b.spent)));
+        const vpnWei = BigInt(b.vpnExits) + BigInt(b.vpnClients);
+        const net = wxHopr(netOf(BigInt(b.ct) + vpnWei + BigInt(b.other), BigInt(b.spent)));
         const ct = wxHopr(b.ct);
-        const traffic = wxHopr(b.traffic);
+        const vpn = wxHopr(vpnWei);
+        const other = wxHopr(b.other);
         const spent = wxHopr(b.spent);
-        const scale = net > 0 ? net / (ct + traffic + spent) : 0;
+        const scale = net > 0 ? net / (ct + vpn + other + spent) : 0;
         return {
           t: b.t,
-          traffic,
           ct,
+          vpn,
+          other,
           spent,
           net,
           ctBar: ct * scale,
-          trafficBar: traffic * scale,
+          vpnBar: vpn * scale,
+          otherBar: other * scale,
           spentBar: spent * scale,
           loss: Math.min(net, 0),
         };
@@ -495,9 +511,10 @@ const EarningsChart = ({
   const sum = (pick: (split: EarningsSplit) => string) =>
     Object.values(data?.totals ?? {}).reduce((total, split) => total + BigInt(pick(split)), BigInt(0));
   const ct = sum((split) => split.ct);
-  const traffic = sum((split) => split.traffic);
+  const vpn = sum((split) => split.vpnExits) + sum((split) => split.vpnClients);
+  const other = sum((split) => split.other);
   const spent = sum((split) => split.spent);
-  const net = netOf(ct + traffic, spent);
+  const net = netOf(ct + vpn + other, spent);
 
   return (
     <Card
@@ -519,10 +536,18 @@ const EarningsChart = ({
             <span>
               <span
                 className="swatch"
-                style={{ background: TRAFFIC_COLOR }}
+                style={{ background: VPN_COLOR }}
               />
-              <span className="label">Traffic</span>
-              {format(wxHopr(traffic))}
+              <span className="label">Gnosis VPN</span>
+              {format(wxHopr(vpn))}
+            </span>
+            <span>
+              <span
+                className="swatch"
+                style={{ background: OTHER_COLOR }}
+              />
+              <span className="label">Other</span>
+              {format(wxHopr(other))}
             </span>
             <span>
               <span
@@ -631,10 +656,17 @@ const EarningsChart = ({
                 isAnimationActive={false}
               />
               <Bar
-                dataKey="trafficBar"
-                name="Traffic"
+                dataKey="vpnBar"
+                name="Gnosis VPN"
                 stackId="earnings"
-                fill={TRAFFIC_COLOR}
+                fill={VPN_COLOR}
+                isAnimationActive={false}
+              />
+              <Bar
+                dataKey="otherBar"
+                name="Other"
+                stackId="earnings"
+                fill={OTHER_COLOR}
                 isAnimationActive={false}
               />
               <Bar

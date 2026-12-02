@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.1.3
+
+Changes since 5.1.2.
+
+### Added
+
+- Earnings charts tell Gnosis VPN apart, in pink between CT and the rest, which is now called Other instead of Traffic: in the bars, the figures above each chart, the tooltip and the legend. Gnosis VPN is the tickets paid by its exits, the nodes registered as `gvpn:exit` in the HoprServiceRegistry, and by its clients, the nodes that bound their key and never announced an address. The exits are certain. The clients are very likely: another app that does not announce its node would look the same. Other is mostly relays paying relays on paths of 2 hops and more, which hide who sent the packet, so some of it is Gnosis VPN and CT too. The indexer reads both lists from blokli, again every hour, and its API returns the exits and clients as figures of their own (`vpnExits`, `vpnClients`, `other` instead of `traffic`). The whole history is split at once, also for a node that turns out to be a Gnosis VPN node later.
+
+### Changed
+
+- The snapshot of the piz-palu index that ships with the desktop app and the Docker image goes up to 2 December 2026, 16:15 CET (block 49582766).
+
 ## 5.1.2
 
 Changes since 5.1.1.

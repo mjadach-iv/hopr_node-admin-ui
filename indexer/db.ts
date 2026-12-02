@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import type { IndexerNode, IndexerSettings } from '../src/indexer/types';
+import type { IndexerNode, IndexerSettings, PayerKind } from '../src/indexer/types';
 
 /*
  * The file carries two versions, so it never has to be deleted by hand:
@@ -152,6 +152,15 @@ export const openDb = (path: string, seed: IndexerSettings) => {
   if (numberMeta('index_version') !== INDEX_VERSION) resetIndex();
   // added after INDEX_VERSION 1 was out, an index needs no re-sync
   db.exec('CREATE INDEX IF NOT EXISTS redemptions_source_ts ON redemptions (source, ts)');
+  // What blokli says about the nodes that pay tickets (payers.ts), read again every so often. Not part
+  // of the index: it is not in a snapshot and a re-sync keeps it. Added like the index above
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS payers (
+       address TEXT PRIMARY KEY,
+       kind TEXT NOT NULL,
+       checked_at INTEGER NOT NULL
+     ) WITHOUT ROWID`,
+  );
   // Only saved settings are stored, the rest follow the env or the built-in defaults of the running
   // version, so a new default (e.g. more CT nodes) reaches every database that kept it. The first
   // builds stored the defaults of a new file too; nothing in a never edited file was chosen.
@@ -232,6 +241,8 @@ export const openDb = (path: string, seed: IndexerSettings) => {
     }) => {
       resetIndex();
       transaction(() => {
+        // the nodes of another network
+        db.exec('DELETE FROM payers');
         setMeta('channels_contract', channelsContract);
         setMeta('network', network);
         setMeta('start_block', startBlock);
@@ -332,6 +343,36 @@ export const openDb = (path: string, seed: IndexerSettings) => {
       transaction(() => anchors.forEach((ts, block) => insertAnchor.run(block, ts))),
 
     redemptionCount: () => Number((db.prepare('SELECT COUNT(*) AS n FROM redemptions').get() as { n: number }).n),
+
+    // lowercase addresses of the nodes that ever opened a channel, last checked before the given time or never
+    payersToCheck: (checkedBefore: number) =>
+      (
+        db
+          .prepare(
+            `SELECT DISTINCT source FROM channels
+             WHERE source IS NOT NULL
+               AND source NOT IN (SELECT address FROM payers WHERE checked_at >= ?)`,
+          )
+          .all(checkedBefore) as { source: string }[]
+      ).map((row) => row.source),
+    savePayers: (kinds: Map<string, PayerKind>, checkedAt: number) =>
+      transaction(() => {
+        const upsert = db.prepare(
+          `INSERT INTO payers (address, kind, checked_at) VALUES (?, ?, ?)
+           ON CONFLICT (address) DO UPDATE SET kind = excluded.kind, checked_at = excluded.checked_at`,
+        );
+        kinds.forEach((kind, address) => upsert.run(address, kind, checkedAt));
+      }),
+    // the payers that are not 'other', by lowercase address
+    vpnPayers: () =>
+      new Map(
+        (
+          db.prepare("SELECT address, kind FROM payers WHERE kind != 'other'").all() as {
+            address: string;
+            kind: PayerKind;
+          }[]
+        ).map((row) => [row.address, row.kind]),
+      ),
 
     // received by the given lowercase destinations within [from, to)
     redemptionsTo: (destinations: string[], from: number, to: number) => {

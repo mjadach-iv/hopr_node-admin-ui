@@ -53,8 +53,13 @@ export type IndexerStatus = {
 
 export type EarningsBucketSize = '15m' | '1h' | '1d' | '1w';
 
-// wei as decimal strings: earned from CT and from traffic, and spent, the tickets the nodes paid
-export type EarningsSplit = { ct: string; traffic: string; spent: string };
+// Who paid a ticket, as far as the chain tells: a node registered as a Gnosis VPN exit, a node that
+// bound its key and never announced an address, as the Gnosis VPN client does, or any other
+export type PayerKind = 'vpnExit' | 'vpnClient' | 'other';
+
+// wei as decimal strings: earned from the CT nodes, from Gnosis VPN exits, from Gnosis VPN clients
+// and from every other node, and spent, the tickets the nodes paid
+export type EarningsSplit = { ct: string; vpnExits: string; vpnClients: string; other: string; spent: string };
 
 export type EarningsBucket = EarningsSplit & {
   // bucket start, unix seconds

@@ -547,7 +547,7 @@ function AdminConfigurationPage() {
                 <BlokliContainer>
                   <RpcList>
                     {localCtNodes.length === 0 && (
-                      <li className="empty">No CT node, every redeemed ticket counts as traffic</li>
+                      <li className="empty">No CT node, every redeemed ticket counts as Gnosis VPN or other</li>
                     )}
                     {localCtNodes.map((address, index) => (
                       <li
@@ -595,7 +595,7 @@ function AdminConfigurationPage() {
                     style={{ alignSelf: 'flex-start', fontSize: 12, color: ctError ? 'var(--red)' : 'var(--muted)' }}
                   >
                     {ctError ??
-                      'Tickets from the channels of these nodes count as CT earnings on the watchlist, all others as traffic. The default is every node of the CT safe 0x75E7…6C00.'}
+                      'Tickets from the channels of these nodes count as CT earnings on the watchlist, all others as Gnosis VPN or other. The default is every node of the CT safe 0x75E7…6C00.'}
                   </span>
                   <BlokliButtons>
                     <Button

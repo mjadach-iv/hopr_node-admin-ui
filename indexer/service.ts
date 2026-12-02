@@ -165,6 +165,7 @@ export const createIndexer = ({
       spentRows: db.redemptionsFrom(lowercase, from, to),
       nodes,
       ctNodes: db.getSettings().ctNodes,
+      vpnPayers: db.vpnPayers(),
       bucket,
       from,
       to,

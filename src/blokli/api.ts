@@ -919,3 +919,102 @@ export const getNodeChannels = async (
     incoming: incoming.map((channel) => toChannel(channel, channel.source)),
   };
 };
+
+// the service type Gnosis VPN exit nodes register under in the HoprServiceRegistry
+const VPN_EXIT_SERVICE = 'gvpn:exit';
+const SERVICES_PER_REQUEST = 200;
+// a page may hold fewer entries than asked for, even none, so the cursor ends it
+const MAX_SERVICE_PAGES = 100;
+
+const VPN_EXITS_QUERY = `
+  query AdminVpnExits($serviceType: String!, $first: Int!, $after: UInt64) {
+    services(serviceType: $serviceType, first: $first, after: $after, liveOnly: false) {
+      __typename
+      ... on ServicesList {
+        services {
+          node
+        }
+        nextCursor
+      }
+      ... on MissingFilterError {
+        code
+        message
+      }
+      ... on QueryFailedError {
+        code
+        message
+      }
+    }
+  }
+`;
+
+/**
+ * Every node that registered as a Gnosis VPN exit, lowercase, the ones that lost their Safe
+ * binding since included: what they paid before still was VPN traffic.
+ */
+export const getVpnExitNodes = async (payload: BlokliPayloadType): Promise<string[]> => {
+  const nodes = new Set<string>();
+  let after: string | null = null;
+  for (let page = 0; page < MAX_SERVICE_PAGES; page++) {
+    const data: { services: { __typename?: string } | null } = await queryBlokli(
+      payload.blokliUrl,
+      VPN_EXITS_QUERY,
+      { serviceType: VPN_EXIT_SERVICE, first: SERVICES_PER_REQUEST, after },
+      payload.timeout,
+    );
+    const list = unwrapUnion<{ services: { node: string }[]; nextCursor: string | null }>(
+      data.services,
+      'ServicesList',
+    );
+    list.services.forEach((service) => nodes.add(service.node.toLowerCase()));
+    if (list.nextCursor === null) break;
+    after = list.nextCursor;
+  }
+  return [...nodes];
+};
+
+const buildAnnouncementsQuery = (indexes: number[]) => {
+  const variables = indexes.map((i) => `$a${i}: String!`).join(', ');
+  const fields = indexes
+    .map(
+      (i) => `
+    k${i}: accounts(chainKey: $a${i}) {
+      __typename
+      ... on AccountsList {
+        accounts {
+          multiAddresses
+        }
+      }
+      ... on MissingFilterError {
+        code
+        message
+      }
+      ... on QueryFailedError {
+        code
+        message
+      }
+    }`,
+    )
+    .join('\n');
+  return `query AdminNodeAnnouncements(${variables}) {${fields}
+  }`;
+};
+
+// announced: bound its key with a multiaddress; keyOnly: bound its key and never announced one
+export type AnnouncementType = 'announced' | 'keyOnly' | 'none';
+
+/** How each node address announced itself. A node blokli did not answer for is left out. */
+export const getAnnouncements = async (
+  payload: BlokliPayloadType,
+  nodeAddresses: string[],
+): Promise<Map<string, AnnouncementType>> => {
+  const data = await runChunked(payload, nodeAddresses, ACCOUNTS_PER_REQUEST, buildAnnouncementsQuery);
+  const announcements = new Map<string, AnnouncementType>();
+  nodeAddresses.forEach((address, i) => {
+    const list = tryUnwrapUnion<{ accounts: { multiAddresses: string[] }[] }>(data[`k${i}`], 'AccountsList');
+    if (!list) return;
+    const announced = list.accounts.some((account) => account.multiAddresses.length > 0);
+    announcements.set(address, list.accounts.length === 0 ? 'none' : announced ? 'announced' : 'keyOnly');
+  });
+  return announcements;
+};
