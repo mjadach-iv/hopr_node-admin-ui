@@ -28,8 +28,8 @@ importers:
         specifier: ^5.0.0
         version: 5.2.6
       '@hoprnet/hopr-sdk':
-        specifier: 5.0.0-rc.0-commit.1a334cf
-        version: 5.0.0-rc.0-commit.1a334cf(supports-color@10.2.2)
+        specifier: 5.0.0-rc.0-commit.6ba6093
+        version: 5.0.0-rc.0-commit.6ba6093(supports-color@10.2.2)
       '@metamask/jazzicon':
         specifier: ^2.0.0
         version: 2.0.0
@@ -402,8 +402,8 @@ packages:
   '@hapi/topo@6.0.2':
     resolution: {integrity: sha512-KR3rD5inZbGMrHmgPxsJ9dbi6zEK+C3ZwUwTa+eMwWLz7oijWUTWD2pMSNNYJAU6Qq+65NkxXjqHr/7LM2Xkqg==}
 
-  '@hoprnet/hopr-sdk@5.0.0-rc.0-commit.1a334cf':
-    resolution: {integrity: sha512-egeEDUv8jcQDIgnbEIeqn9pSUo6Si33b3vQFPH+Q9aNFH8nNHgK4dQ/RrlhrzHk7Ine7Aa6jt3MN86G3F92utA==, tarball: https://europe-west3-npm.pkg.dev/hoprassociation/npm/@hoprnet/hopr-sdk/-/@hoprnet/hopr-sdk-5.0.0-rc.0-commit.1a334cf.tgz}
+  '@hoprnet/hopr-sdk@5.0.0-rc.0-commit.6ba6093':
+    resolution: {integrity: sha512-RuzPbbcrOKbe8RvGbmQcz0b5/AST5685TNN4zxAABUbYbmMLSRNMoAumi5m+LmbB3tcIkvVM4GaFxFx8stg1sg==, tarball: https://europe-west3-npm.pkg.dev/hoprassociation/npm/@hoprnet/hopr-sdk/-/@hoprnet/hopr-sdk-5.0.0-rc.0-commit.6ba6093.tgz}
     engines: {node: '>=22.0.0'}
 
   '@humanwhocodes/config-array@0.13.0':
@@ -3674,7 +3674,7 @@ snapshots:
     dependencies:
       '@hapi/hoek': 11.0.7
 
-  '@hoprnet/hopr-sdk@5.0.0-rc.0-commit.1a334cf(supports-color@10.2.2)':
+  '@hoprnet/hopr-sdk@5.0.0-rc.0-commit.6ba6093(supports-color@10.2.2)':
     dependencies:
       debug: 4.4.3(supports-color@10.2.2)
       isomorphic-ws: 5.0.0(ws@8.19.0)

@@ -1,6 +1,6 @@
 {
   "name": "node-admin-ui",
-  "version": "5.1.4",
+  "version": "5.1.5",
   "productName": "HOPR Node Admin",
   "private": true,
   "description": "Admin UI for HOPR nodes, as a web app and a desktop app",
@@ -61,7 +61,7 @@
     "@emotion/react": "^11.11.0",
     "@emotion/styled": "^11.11.0",
     "@fontsource/roboto": "^5.0.0",
-    "@hoprnet/hopr-sdk": "5.0.0-rc.0-commit.1a334cf",
+    "@hoprnet/hopr-sdk": "5.0.0-rc.0-commit.6ba6093",
     "@metamask/jazzicon": "^2.0.0",
     "@mui/icons-material": "^5.11.16",
     "@mui/material": "^5.13.0",

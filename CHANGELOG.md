@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.1.5
+
+Changes since 5.1.4.
+
+### Fixed
+
+- The Docker image and the desktop app build again. The build of `@hoprnet/hopr-sdk` they used, `5.0.0-rc.0-commit.1a334cf`, is gone from the HOPR registry, so `pnpm install` stopped on the lockfile. They now use `5.0.0-rc.0-commit.6ba6093`, the registry's `next`.
+
 ## 5.1.4
 
 Changes since 5.1.3.
