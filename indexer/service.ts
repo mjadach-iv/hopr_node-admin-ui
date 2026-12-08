@@ -1,8 +1,14 @@
 import { getAddress, isAddress } from 'viem';
 import { CT_NODES, DEFAULT_BLOKLI_URL, GNOSIS_RPC_URLS } from '../config';
-import type { EarningsResponse, IndexerSettings, IndexerSettingsResponse, IndexerStatus } from '../src/indexer/types';
+import type {
+  EarningsResponse,
+  ExitEarningsResponse,
+  IndexerSettings,
+  IndexerSettingsResponse,
+  IndexerStatus,
+} from '../src/indexer/types';
 import { openDb } from './db';
-import { aggregate, isBucketSize, isTimeZone } from './earnings';
+import { aggregate, bucketStartOf, isBucketSize, isTimeZone } from './earnings';
 import { restoreSnapshot } from './snapshot';
 import { createSync, type Log } from './sync';
 
@@ -139,12 +145,24 @@ export const createIndexer = ({
       latest,
       progress,
       redemptions: db.redemptionCount(),
+      pixPayouts: db.pixPayoutCount(),
       nodes: db.getNodes(),
     };
   };
 
+  // the exits of each safe that has some, and each safe's only exit, lowercase: nothing on chain names
+  // the node of a PIX reward, so they are exit earnings of a safe with an exit, and of its only exit
+  const exitRules = () => {
+    const exitsBySafe = db.exitsBySafe();
+    const pixNodeOf = new Map(
+      [...exitsBySafe].filter(([, exits]) => exits.length === 1).map(([safe, [exit]]) => [safe, exit]),
+    );
+    return { exitsBySafe, pixNodeOf };
+  };
+
   const earnings = (query: URLSearchParams): EarningsResponse => {
     const nodes = addressList((query.get('nodes') ?? '').split(',').filter(Boolean), 'nodes', MAX_NODES_PER_REQUEST);
+    const safes = addressList((query.get('safes') ?? '').split(',').filter(Boolean), 'safes', MAX_NODES_PER_REQUEST);
     const bucket = query.get('bucket') ?? '1d';
     if (!isBucketSize(bucket)) throw new BadRequest(`Unknown bucket ${bucket}`);
     const tz = query.get('tz') || 'UTC';
@@ -153,26 +171,61 @@ export const createIndexer = ({
     const now = Math.floor(Date.now() / 1000);
     // nothing was redeemed before the contract's deployment
     const startTs = meta.startBlock === null ? null : db.blockTime(meta.startBlock);
-    const from = Math.max(Number(query.get('from') ?? 0) || 0, startTs ?? 0);
+    // from the start of its bucket, so the first bar holds its whole day, say, as it does in a longer
+    // range, not only the part after the same time of day a week ago
+    const from = bucketStartOf(bucket, tz)(Math.max(Number(query.get('from') ?? 0) || 0, startTs ?? 0));
     const to = Math.min(Number(query.get('to') ?? now) || now, now);
     const syncedTo = meta.cursor === null ? null : db.blockTime(meta.cursor);
     if (startTs === null || from >= to) {
-      return { bucket, from, to, buckets: [], totals: {}, syncedTo };
+      return { bucket, from, to, buckets: [], totals: {}, pix: '0', exitEarnings: false, syncedTo };
     }
     const lowercase = nodes.map((node) => node.toLowerCase());
+    // exit earnings: the PIX of the requested safes with an exit, and of the safes whose only exit
+    // is a requested node; a safe with several exits has them on its own charts only
+    const { exitsBySafe, pixNodeOf } = exitRules();
+    const requested = new Set(lowercase);
+    const pixSafes = new Set(safes.map((safe) => safe.toLowerCase()).filter((safe) => exitsBySafe.has(safe)));
+    pixNodeOf.forEach((node, safe) => {
+      if (requested.has(node)) pixSafes.add(safe);
+    });
     const result = aggregate({
       rows: db.redemptionsTo(lowercase, from, to),
       spentRows: db.redemptionsFrom(lowercase, from, to),
+      pixRows: db.pixTo([...pixSafes], from, to),
       nodes,
       ctNodes: db.getSettings().ctNodes,
       vpnPayers: db.vpnPayers(),
+      pixNodeOf,
       bucket,
       from,
       to,
       tz,
     });
     if ('error' in result) throw new BadRequest(result.error);
-    return { bucket, from, to, ...result, syncedTo };
+    return { bucket, from, to, ...result, exitEarnings: pixSafes.size > 0, syncedTo };
+  };
+
+  // every exit earning indexed, for the nets next to the lifetime figures of blokli
+  const exitEarnings = (query: URLSearchParams): ExitEarningsResponse => {
+    const nodes = addressList((query.get('nodes') ?? '').split(',').filter(Boolean), 'nodes', MAX_NODES_PER_REQUEST);
+    const safes = addressList((query.get('safes') ?? '').split(',').filter(Boolean), 'safes', MAX_NODES_PER_REQUEST);
+    const { exitsBySafe, pixNodeOf } = exitRules();
+    const safeOfExit = new Map([...pixNodeOf].map(([safe, exit]) => [exit, safe]));
+    const exitNodes = nodes.filter((node) => safeOfExit.has(node.toLowerCase()));
+    const exitSafes = safes.filter((safe) => exitsBySafe.has(safe.toLowerCase()));
+    const sums = db.pixTotals([
+      ...new Set([
+        ...exitSafes.map((safe) => safe.toLowerCase()),
+        ...exitNodes.map((node) => safeOfExit.get(node.toLowerCase())!),
+      ]),
+    ]);
+    const sumOf = (safe: string) => (sums.get(safe.toLowerCase()) ?? BigInt(0)).toString();
+    const meta = db.getIndexMeta();
+    return {
+      nodes: Object.fromEntries(exitNodes.map((node) => [node, sumOf(safeOfExit.get(node.toLowerCase())!)])),
+      safes: Object.fromEntries(exitSafes.map((safe) => [safe, sumOf(safe)])),
+      syncedTo: meta.cursor === null ? null : db.blockTime(meta.cursor),
+    };
   };
 
   const route = (request: IndexerRequest): IndexerResponse => {
@@ -206,6 +259,7 @@ export const createIndexer = ({
       return { status: 200, body: db.getNodes() };
     }
     if (method === 'GET' && path === 'earnings') return { status: 200, body: earnings(request.query) };
+    if (method === 'GET' && path === 'exit-earnings') return { status: 200, body: exitEarnings(request.query) };
     return { status: 404, body: { error: `No ${method} /indexer/api/${path}` } };
   };
 

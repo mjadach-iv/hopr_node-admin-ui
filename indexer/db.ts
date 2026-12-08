@@ -9,9 +9,9 @@ import type { IndexerNode, IndexerSettings, PayerKind } from '../src/indexer/typ
  *   numbered MIGRATIONS below on it, which never drop data. A file from a newer app than this one
  *   (after a downgrade) is deleted and started over: the settings come back from a browser's copy or
  *   the defaults, the watched nodes from the browsers, the index from the chain
- * - meta index_version: the index (channels, redemptions, block_anchors), rebuilt from the chain in a
- *   minute or two whenever it differs from INDEX_VERSION, either way, or blokli points at another
- *   channels contract; the user data stays
+ * - meta index_version: the index (channels, redemptions, block_anchors, pix_payouts), rebuilt from the
+ *   chain in a minute or two whenever it differs from INDEX_VERSION, either way, or blokli points at
+ *   another channels contract or PIX pool; the user data stays
  */
 
 const MIGRATIONS = [
@@ -21,11 +21,11 @@ const MIGRATIONS = [
 ];
 
 // bump when the index tables or the decoding change, it re-syncs the index and keeps the user data
-export const INDEX_VERSION = 1;
+export const INDEX_VERSION = 2;
 
-export const INDEX_TABLES = ['channels', 'redemptions', 'block_anchors'];
+export const INDEX_TABLES = ['channels', 'redemptions', 'block_anchors', 'pix_payouts'];
 // meta keys that belong to the index
-const INDEX_META = ['index_version', 'channels_contract', 'network', 'start_block', 'cursor'];
+const INDEX_META = ['index_version', 'channels_contract', 'network', 'start_block', 'cursor', 'pix_pool', 'pix_token'];
 
 const INDEX_SCHEMA = `
   CREATE TABLE channels (
@@ -53,6 +53,20 @@ const INDEX_SCHEMA = `
   -- what a node spent: the tickets it paid
   CREATE INDEX redemptions_source_ts ON redemptions (source, ts);
   CREATE TABLE block_anchors (block INTEGER PRIMARY KEY, ts INTEGER NOT NULL);
+  -- the PIX rewards the pool paid out, in the same windows as the channels
+  CREATE TABLE pix_payouts (
+    tx_hash TEXT NOT NULL,
+    -- of the pool's Withdraw event
+    log_index INTEGER NOT NULL,
+    block INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    -- lowercase, the recipient, a safe so far
+    safe TEXT NOT NULL,
+    -- wei the safe received, after the pool's fee
+    amount TEXT NOT NULL,
+    PRIMARY KEY (tx_hash, log_index)
+  ) WITHOUT ROWID;
+  CREATE INDEX pix_payouts_safe_ts ON pix_payouts (safe, ts);
 `;
 
 export type StoredChannel = {
@@ -73,11 +87,25 @@ export type Redemption = {
   amount: bigint;
 };
 
+// blokli's curvy_vault, the pool that pays the PIX rewards, and the token they are paid in, lowercase
+export type PixContracts = { pool: string; token: string };
+
+export type PixPayout = {
+  txHash: string;
+  logIndex: number;
+  block: number;
+  ts: number;
+  safe: string;
+  amount: bigint;
+};
+
 export type IndexMeta = {
   channelsContract: string | null;
   network: string | null;
   startBlock: number | null;
   cursor: number | null;
+  // null when blokli named no pool as the index started
+  pix: PixContracts | null;
 };
 
 export type IndexerDb = ReturnType<typeof openDb>;
@@ -161,6 +189,17 @@ export const openDb = (path: string, seed: IndexerSettings) => {
        checked_at INTEGER NOT NULL
      ) WITHOUT ROWID`,
   );
+  // The Gnosis VPN exits and their safes (payers.ts), which tell whose PIX rewards are exit earnings,
+  // from blokli like the payers. The first builds of 5.1.4 kept the safes that were paid instead
+  db.exec('DROP TABLE IF EXISTS pix_safes');
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS exits (
+       address TEXT PRIMARY KEY,
+       -- null when blokli knows no safe for it
+       safe TEXT,
+       checked_at INTEGER NOT NULL
+     ) WITHOUT ROWID`,
+  );
   // Only saved settings are stored, the rest follow the env or the built-in defaults of the running
   // version, so a new default (e.g. more CT nodes) reaches every database that kept it. The first
   // builds stored the defaults of a new file too; nothing in a never edited file was chosen.
@@ -182,6 +221,15 @@ export const openDb = (path: string, seed: IndexerSettings) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
   );
   const insertAnchor = db.prepare('INSERT INTO block_anchors (block, ts) VALUES (?, ?) ON CONFLICT DO NOTHING');
+  const insertPixPayout = db.prepare(
+    `INSERT INTO pix_payouts (tx_hash, log_index, block, ts, safe, amount) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO NOTHING`,
+  );
+  const setPix = (pix: PixContracts | null | undefined) => {
+    if (!pix) return;
+    setMeta('pix_pool', pix.pool);
+    setMeta('pix_token', pix.token);
+  };
 
   return {
     replaced,
@@ -228,25 +276,34 @@ export const openDb = (path: string, seed: IndexerSettings) => {
       network: getMeta('network'),
       startBlock: numberMeta('start_block'),
       cursor: numberMeta('cursor'),
+      pix: (() => {
+        const pool = getMeta('pix_pool');
+        const token = getMeta('pix_token');
+        return pool && token ? { pool, token } : null;
+      })(),
     }),
-    // a new channels contract starts the index over
+    // a new channels contract or PIX pool starts the index over
     startIndex: ({
       channelsContract,
       network,
       startBlock,
+      pix,
     }: {
       channelsContract: string;
       network: string;
       startBlock: number;
+      pix: PixContracts | null;
     }) => {
       resetIndex();
       transaction(() => {
-        // the nodes of another network
+        // the nodes and safes of another network
         db.exec('DELETE FROM payers');
+        db.exec('DELETE FROM exits');
         setMeta('channels_contract', channelsContract);
         setMeta('network', network);
         setMeta('start_block', startBlock);
         setMeta('cursor', startBlock - 1);
+        setPix(pix);
       });
     },
     // the index tables of a snapshot file (snapshot.ts) instead of this one's, the user data stays
@@ -257,7 +314,8 @@ export const openDb = (path: string, seed: IndexerSettings) => {
         network,
         startBlock,
         cursor,
-      }: { channelsContract: string; network: string; startBlock: number; cursor: number },
+        pix,
+      }: { channelsContract: string; network: string; startBlock: number; cursor: number; pix?: PixContracts },
     ) => {
       db.prepare('ATTACH DATABASE ? AS snapshot').run(file);
       try {
@@ -268,6 +326,7 @@ export const openDb = (path: string, seed: IndexerSettings) => {
           setMeta('network', network);
           setMeta('start_block', startBlock);
           setMeta('cursor', cursor);
+          setPix(pix);
         });
       } finally {
         db.exec('DETACH DATABASE snapshot');
@@ -299,11 +358,13 @@ export const openDb = (path: string, seed: IndexerSettings) => {
       to,
       channels,
       redemptions,
+      pixPayouts,
       anchors,
     }: {
       to: number;
       channels: Map<string, StoredChannel>;
       redemptions: Redemption[];
+      pixPayouts: PixPayout[];
       anchors: Map<number, number>;
     }) =>
       transaction(() => {
@@ -328,6 +389,9 @@ export const openDb = (path: string, seed: IndexerSettings) => {
             r.amount.toString(),
           ),
         );
+        pixPayouts.forEach((p) =>
+          insertPixPayout.run(p.txHash, p.logIndex, p.block, p.ts, p.safe, p.amount.toString()),
+        );
         anchors.forEach((ts, block) => insertAnchor.run(block, ts));
         setMeta('cursor', to);
       }),
@@ -343,6 +407,7 @@ export const openDb = (path: string, seed: IndexerSettings) => {
       transaction(() => anchors.forEach((ts, block) => insertAnchor.run(block, ts))),
 
     redemptionCount: () => Number((db.prepare('SELECT COUNT(*) AS n FROM redemptions').get() as { n: number }).n),
+    pixPayoutCount: () => Number((db.prepare('SELECT COUNT(*) AS n FROM pix_payouts').get() as { n: number }).n),
 
     // lowercase addresses of the nodes that ever opened a channel, last checked before the given time or never
     payersToCheck: (checkedBefore: number) =>
@@ -374,6 +439,25 @@ export const openDb = (path: string, seed: IndexerSettings) => {
         ).map((row) => [row.address, row.kind]),
       ),
 
+    // every exit blokli lists now, with its safe, both lowercase; the ones no longer listed are dropped
+    saveExits: (safeByExit: Map<string, string | null>, checkedAt: number) =>
+      transaction(() => {
+        db.exec('DELETE FROM exits');
+        const insert = db.prepare('INSERT INTO exits (address, safe, checked_at) VALUES (?, ?, ?)');
+        safeByExit.forEach((safe, address) => insert.run(address, safe, checkedAt));
+      }),
+    // the exits of each safe that has some, lowercase
+    exitsBySafe: () => {
+      const bySafe = new Map<string, string[]>();
+      (
+        db.prepare('SELECT address, safe FROM exits WHERE safe IS NOT NULL').all() as {
+          address: string;
+          safe: string;
+        }[]
+      ).forEach((row) => bySafe.set(row.safe, [...(bySafe.get(row.safe) ?? []), row.address]));
+      return bySafe;
+    },
+
     // received by the given lowercase destinations within [from, to)
     redemptionsTo: (destinations: string[], from: number, to: number) => {
       if (destinations.length === 0) return [];
@@ -396,6 +480,30 @@ export const openDb = (path: string, seed: IndexerSettings) => {
            WHERE source IN (${sources.map(() => '?').join(', ')}) AND ts >= ? AND ts < ?`,
         )
         .all(...params) as { source: string; ts: number; amount: string }[];
+    },
+
+    // wei of all the PIX paid to each of the given lowercase safes that was paid some
+    pixTotals: (safes: string[]) => {
+      const sums = new Map<string, bigint>();
+      if (safes.length === 0) return sums;
+      (
+        db
+          .prepare(`SELECT safe, amount FROM pix_payouts WHERE safe IN (${safes.map(() => '?').join(', ')})`)
+          .all(...safes) as { safe: string; amount: string }[]
+      ).forEach((row) => sums.set(row.safe, (sums.get(row.safe) ?? BigInt(0)) + BigInt(row.amount)));
+      return sums;
+    },
+
+    // the PIX paid to the given lowercase safes within [from, to)
+    pixTo: (safes: string[], from: number, to: number) => {
+      if (safes.length === 0) return [];
+      const params: SQLInputValue[] = [...safes, from, to];
+      return db
+        .prepare(
+          `SELECT safe, ts, amount FROM pix_payouts
+           WHERE safe IN (${safes.map(() => '?').join(', ')}) AND ts >= ? AND ts < ?`,
+        )
+        .all(...params) as { safe: string; ts: number; amount: string }[];
     },
   };
 };

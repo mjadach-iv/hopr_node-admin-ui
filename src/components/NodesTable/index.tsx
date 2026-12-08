@@ -6,6 +6,7 @@ import { sumSafeNodes } from '../../store/selectors/blokli';
 import type { SafeNodeType } from '../../blokli';
 import { utils as dashboardUtils, type NodesStatsType } from '../../networkDashboard';
 import { nodeSortFields } from '../../utils/aliases';
+import { useExitEarnings } from '../../hooks/useExitEarnings';
 
 // HOPR Components
 import TablePro from '../../future-hopr-lib-components/Table/table-pro';
@@ -132,13 +133,19 @@ export const NodesTable = (props: NodesTableProps) => {
   const peerAddressToOutgoingChannelLink = useAppSelector((store) => store.node.links.peerAddressToOutgoingChannel);
   const watched = new Set(watchlist);
   const nodesByAddress = new Map(props.nodes.map((node) => [node.nodeAddress, node]));
+  // a node's own when it is its safe's only exit, a safe's group all of them
+  const exitEarnings = useExitEarnings({
+    nodes: props.nodes.map((node) => node.nodeAddress),
+    safes: props.groupOf ? props.nodes.map((node) => props.groupOf!(node.nodeAddress)) : [],
+  });
 
   const parsedTableData = props.nodes.map((node, index) => {
     const nodeAddress = node.nodeAddress;
     const stats = props.stats?.byAddress[nodeAddress];
     const lastSeen = connected ? peersObject[nodeAddress]?.lastUpdate : stats?.lastSeen;
+    const exit = exitEarnings.ofNode(nodeAddress);
     const net =
-      node.redeemed && node.spent ? formatEther(BigInt(node.redeemed.value) - BigInt(node.spent.value)) : null;
+      node.redeemed && node.spent ? formatEther(BigInt(node.redeemed.value) + exit - BigInt(node.spent.value)) : null;
     return {
       id: nodeAddress,
       key: index.toString(),
@@ -195,6 +202,13 @@ export const NodesTable = (props: NodesTableProps) => {
         />
       ),
       spentValue: node.spent?.formatted,
+      exitEarnings: exitEarnings.hasNode(nodeAddress) ? (
+        <TokenAmount
+          value={formatEther(exit)}
+          unit="wxHOPR"
+        />
+      ) : null,
+      exitEarningsValue: exitEarnings.hasNode(nodeAddress) ? formatEther(exit) : null,
       availability24h: typeof stats?.availability24h === 'number' ? <ProgressBar value={stats.availability24h} /> : '-',
       lastThroughput: (
         <Throughput
@@ -268,7 +282,9 @@ export const NodesTable = (props: NodesTableProps) => {
     const nodes = header?.sumOver === undefined ? rowNodes : header.sumOver;
     const earned = sumSafeNodes(nodes, 'redeemed');
     const spent = sumSafeNodes(nodes, 'spent');
-    const net = earned !== null && spent !== null ? earned - spent : null;
+    // the safe's, which hold its exit's
+    const exit = exitEarnings.ofSafe(groupId);
+    const net = earned !== null && spent !== null ? earned + exit - spent : null;
     const rpcBroken = spent === null && !!nodes?.some((node) => node.rpcBroken);
     return {
       node: header?.label ?? groupId,
@@ -300,6 +316,12 @@ export const NodesTable = (props: NodesTableProps) => {
           broken={rpcBroken}
         />
       ),
+      exitEarnings: exitEarnings.hasSafe(groupId) ? (
+        <TokenAmount
+          value={formatEther(exit)}
+          unit="wxHOPR"
+        />
+      ) : null,
       actions: header?.actions,
     };
   };
@@ -350,7 +372,7 @@ export const NodesTable = (props: NodesTableProps) => {
       name: 'Net',
       sortKey: 'netValue',
       align: 'right' as const,
-      tooltipHeader: 'Earned - spent',
+      tooltipHeader: 'Earned + exit earnings - spent',
     },
     {
       key: 'redeemed',
@@ -366,6 +388,15 @@ export const NodesTable = (props: NodesTableProps) => {
       align: 'right' as const,
       defaultHidden: true,
       tooltipHeader: 'Redeemed by the counterparties from every channel the node opened, closed ones included',
+    },
+    {
+      key: 'exitEarnings',
+      name: 'Exit earnings',
+      sortKey: 'exitEarningsValue',
+      align: 'right' as const,
+      defaultHidden: true,
+      tooltipHeader:
+        "PIX rewards paid to the safe, for a safe with a Gnosis VPN exit and for a safe's only exit. From the earnings indexer",
     },
     {
       key: 'availability24h',

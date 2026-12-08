@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.1.4
+
+Changes since 5.1.3.
+
+### Added
+
+- Earnings charts show exit earnings, in aqua green on top of Other: in the bars, the figures above each chart, the tooltip and the legend. They are the PIX rewards, the wxHOPR the pool blokli names `curvy_vault` (CurvyVaultV2, a shielded vault) pays out, at what the recipient received after the pool's fee. The pool pays safes, and nothing on chain tells which node earned it. So the chart of a safe, on SAFE INFO and per safe on the watchlist, and the watchlist's chart of all watched nodes have them for the safes with a node registered as a Gnosis VPN exit (`gvpn:exit`). A node's chart has them only when the node is its safe's only exit. Every other chart shows no exit earnings. The indexer reads the pool's payouts in the same windows as the channels, and the exits and their safes from blokli every hour. Its API takes `safes=` next to `nodes=` and returns `pix` per bucket, per node and in total, and `exitEarnings`, whether the chart shows them. The index is rebuilt (`INDEX_VERSION` 2), from the new snapshot.
+- Every net counts the exit earnings, all of them the indexer has, by the same rules as the charts: the Net of each node and safe row in the tables of the watchlist and SAFE → NODES, the Net of the watchlist, the Net on SAFE INFO and the safe's Net in the header. The tables have an Exit earnings column, hidden at first. The indexer's API answers them at `exit-earnings?nodes=…&safes=…`. Without an indexer, as on the web deploys, the nets are earned - spent as before.
+- The nodes registered as Gnosis VPN exits (`gvpn:exit`) carry an E in a serif font, in the Gnosis VPN pink of the charts, over their icon, wherever a node is listed: the tables, channels, peers and aliases. The exits are read from blokli, also without an indexer, once for all icons and again every 10 minutes.
+- `pnpm dev` starts the earnings indexer next to the dev server. `pnpm dev:web` starts the dev server alone.
+
+### Fixed
+
+- The first bar of a range holds its whole day, hour or week, as in a longer range. It held only the part after the same time a range ago, so on 7d with 1d bars the first day showed less, or nothing, than on 30d.
+
+### Changed
+
+- The snapshot of the piz-palu index that ships with the desktop app and the Docker image goes up to 8 December 2026, 09:57 CET (block 49680249), with 584 payouts of exit earnings.
+
 ## 5.1.3
 
 Changes since 5.1.2.

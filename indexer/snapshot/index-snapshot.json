@@ -1,10 +1,15 @@
 {
-  "indexVersion": 1,
+  "indexVersion": 2,
   "network": "piz-palu-prod",
   "channelsContract": "0x75ce59332721e3ae3064cb9652bce35ffce3f8e6",
   "startBlock": 48530952,
-  "cursor": 49582766,
-  "cursorTs": 1796224540,
-  "createdAt": 1796224747,
-  "redemptions": 57916
+  "cursor": 49680249,
+  "cursorTs": 1796720220,
+  "createdAt": 1796720387,
+  "redemptions": 59460,
+  "pix": {
+    "pool": "0x6997910940349e82811ba89f0d74412d11c68988",
+    "token": "0xd4fdec44db9d44b8f2b6d529620f9c0c7066a2c1"
+  },
+  "pixPayouts": 584
 }

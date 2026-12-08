@@ -22,6 +22,7 @@ import { DialogTitle } from '@mui/material';
 import { useAppSelector } from '../../store';
 import { useVisibleInterval } from '../../hooks/usePageVisible';
 import { shrinkNumber } from '../../utils/amount';
+import { VPN_PINK } from '../../utils/colors';
 import { loadStateFromLocalStorage, saveStateToLocalStorage } from '../../utils/localStorage';
 import { nodeSortFields } from '../../utils/aliases';
 import * as indexerApi from '../../indexer/api';
@@ -35,7 +36,11 @@ import { SDialog, SDialogContent, SIconButton, TopBar } from '../../future-hopr-
 const OTHER_COLOR = '#3987e5';
 const CT_COLOR = '#d95926';
 // the Gnosis VPN pink
-const VPN_COLOR = '#FF4288';
+const VPN_COLOR = VPN_PINK;
+// the exit earnings, categorical slot 3 (aqua) of the reference palette, dark step. On --surface it
+// is at OKLab ΔE 26 from CT and well apart from the blue of other for every eye; its closest pair is
+// the pink of Gnosis VPN for deutans (ΔE 6.8), so it stacks away from it, on top of other
+const EXIT_COLOR = '#199e70';
 // what the nodes paid, a greyed blue on top and see-through, so it reads as set apart from the
 // earnings under it. #51617d is at OKLab ΔE 17 from the blue of other and 25 from CT; faint on the
 // surface, so its figures are in the tooltip, the totals and the table as text. The same rgba is used
@@ -43,7 +48,7 @@ const VPN_COLOR = '#FF4288';
 const SPENT_COLOR = 'rgba(81, 97, 125, 0.4)';
 // the net loss of a bucket, below the axis
 const LOSS_COLOR = '#ff2a1a';
-const STACK_ORDER = ['ctBar', 'vpnBar', 'otherBar', 'spentBar', 'loss'];
+const STACK_ORDER = ['ctBar', 'vpnBar', 'otherBar', 'pixBar', 'spentBar', 'loss'];
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -212,7 +217,7 @@ const netOf = (earned: bigint, spent: bigint) => {
   return net > -DUST && net < DUST ? BigInt(0) : net;
 };
 const format = (value: number) => (value === 0 ? '0' : shrinkNumber(String(value)));
-// spent is shown negative, so CT, Gnosis VPN, other and spent add up to net
+// spent is shown negative, so CT, Gnosis VPN, other, exit earnings and spent add up to net
 const formatSigned = (value: number) => (value < 0 ? `-${format(-value)}` : format(value));
 
 const formatWhen = (t: number, bucket: EarningsBucketSize) => {
@@ -238,14 +243,16 @@ type Point = {
   // what Gnosis VPN exits and clients paid, one figure
   vpn: number;
   other: number;
+  pix: number;
   spent: number;
   // from the wei, the sum of the rounded figures may be a hair off 0
   net: number;
-  // the bars: a positive net is as tall as CT, Gnosis VPN, other and spent stacked in proportion to
-  // their figures, a negative one hangs under the axis as the loss alone
+  // the bars: a positive net is as tall as CT, Gnosis VPN, other, exit earnings and spent stacked in proportion
+  // to their figures, a negative one hangs under the axis as the loss alone
   ctBar: number;
   vpnBar: number;
   otherBar: number;
+  pixBar: number;
   spentBar: number;
   loss: number;
 };
@@ -254,10 +261,12 @@ const ChartTooltip = ({
   active,
   payload,
   bucket,
+  exitEarnings,
 }: {
   active?: boolean;
   payload?: { payload: Point }[];
   bucket: EarningsBucketSize;
+  exitEarnings: boolean;
 }) => {
   const point = payload?.[0]?.payload;
   if (!active || !point) return null;
@@ -288,6 +297,15 @@ const ChartTooltip = ({
         />
         Other<span className="value">{format(point.other)}</span>
       </div>
+      {exitEarnings && (
+        <div className="row">
+          <span
+            className="swatch"
+            style={{ background: EXIT_COLOR }}
+          />
+          Exit earnings<span className="value">{format(point.pix)}</span>
+        </div>
+      )}
       <div className="row">
         <span
           className="swatch"
@@ -405,16 +423,21 @@ const PeriodControls = ({ period }: { period: ReturnType<typeof usePeriod> }) =>
 
 /**
  * Earnings of nodes over time from the earnings indexer, split into CT (tickets from the CT nodes set
- * on the settings page), Gnosis VPN (tickets from its exits and clients) and other, with what the
- * nodes spent on top, each bar as tall as the net, over the period picked on the title of its section.
+ * on the settings page), Gnosis VPN (tickets from its exits and clients), other, and exit earnings (the
+ * PIX rewards paid to safes with an exit, a node's only when it is its safe's only exit, shown only
+ * then), with what the nodes spent on top, each bar as tall as the net, over the period picked on the
+ * title of its section.
  */
 const EarningsChart = ({
   nodes,
+  safes = [],
   compact = false,
   period,
   onOpen,
 }: {
   nodes: string[];
+  // whose exit earnings the chart shows in full, also the ones none of the nodes counts
+  safes?: string[];
   // a lower chart for the grids of safes and nodes, without the sync status the chart of all nodes shows
   compact?: boolean;
   period: Period;
@@ -434,7 +457,7 @@ const EarningsChart = ({
   const rangeSpec = RANGES.find((r) => r.id === range)!;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  const key = [nodes.join(','), range, bucket, tz, ctNodesKey].join('|');
+  const key = [nodes.join(','), safes.join(','), range, bucket, tz, ctNodesKey].join('|');
   latestKey.current = key;
 
   const syncedBlock = useAppSelector((store) =>
@@ -448,6 +471,7 @@ const EarningsChart = ({
       return indexerApi
         .getEarnings({
           nodes: nodes,
+          safes,
           bucket,
           from: rangeSpec.seconds === null ? undefined : now - rangeSpec.seconds,
           tz,
@@ -479,22 +503,25 @@ const EarningsChart = ({
     () =>
       (data?.buckets ?? []).map((b) => {
         const vpnWei = BigInt(b.vpnExits) + BigInt(b.vpnClients);
-        const net = wxHopr(netOf(BigInt(b.ct) + vpnWei + BigInt(b.other), BigInt(b.spent)));
+        const net = wxHopr(netOf(BigInt(b.ct) + vpnWei + BigInt(b.other) + BigInt(b.pix), BigInt(b.spent)));
         const ct = wxHopr(b.ct);
         const vpn = wxHopr(vpnWei);
         const other = wxHopr(b.other);
+        const pix = wxHopr(b.pix);
         const spent = wxHopr(b.spent);
-        const scale = net > 0 ? net / (ct + vpn + other + spent) : 0;
+        const scale = net > 0 ? net / (ct + vpn + other + pix + spent) : 0;
         return {
           t: b.t,
           ct,
           vpn,
           other,
+          pix,
           spent,
           net,
           ctBar: ct * scale,
           vpnBar: vpn * scale,
           otherBar: other * scale,
+          pixBar: pix * scale,
           spentBar: spent * scale,
           loss: Math.min(net, 0),
         };
@@ -513,8 +540,12 @@ const EarningsChart = ({
   const ct = sum((split) => split.ct);
   const vpn = sum((split) => split.vpnExits) + sum((split) => split.vpnClients);
   const other = sum((split) => split.other);
+  // of the safes too, each payout once, which the totals per node are not
+  const pix = BigInt(data?.pix ?? 0);
+  // the safes or the node have a registered exit
+  const exitEarnings = !!data?.exitEarnings;
   const spent = sum((split) => split.spent);
-  const net = netOf(ct + vpn + other, spent);
+  const net = netOf(ct + vpn + other + pix, spent);
 
   return (
     <Card
@@ -549,6 +580,16 @@ const EarningsChart = ({
               <span className="label">Other</span>
               {format(wxHopr(other))}
             </span>
+            {exitEarnings && (
+              <span>
+                <span
+                  className="swatch"
+                  style={{ background: EXIT_COLOR }}
+                />
+                <span className="label">Exit earnings</span>
+                {format(wxHopr(pix))}
+              </span>
+            )}
             <span>
               <span
                 className="swatch"
@@ -632,7 +673,12 @@ const EarningsChart = ({
                 />
               )}
               <Tooltip
-                content={<ChartTooltip bucket={bucket} />}
+                content={
+                  <ChartTooltip
+                    bucket={bucket}
+                    exitEarnings={exitEarnings}
+                  />
+                }
                 cursor={{ fill: 'rgba(141, 155, 203, 0.12)' }}
                 isAnimationActive={false}
               />
@@ -669,6 +715,15 @@ const EarningsChart = ({
                 fill={OTHER_COLOR}
                 isAnimationActive={false}
               />
+              {exitEarnings && (
+                <Bar
+                  dataKey="pixBar"
+                  name="Exit earnings"
+                  stackId="earnings"
+                  fill={EXIT_COLOR}
+                  isAnimationActive={false}
+                />
+              )}
               <Bar
                 dataKey="spentBar"
                 name="Spent"
@@ -766,7 +821,7 @@ export const safeChartTitle = (safe: string, alias: string | undefined, nodeCoun
   </>
 );
 
-type ChartTarget = { title: ReactNode; nodes: string[] };
+type ChartTarget = { title: ReactNode; nodes: string[]; safes?: string[] };
 
 /**
  * One chart at full size in a dialog, with switches of its own, remembered like a section's. It holds
@@ -807,6 +862,7 @@ const EarningsPopup = ({ open }: { open: RefObject<(target: ChartTarget) => void
         {shown.current && (
           <EarningsChart
             nodes={shown.current.nodes}
+            safes={shown.current.safes}
             period={periodOf(period)}
           />
         )}
@@ -817,13 +873,15 @@ const EarningsPopup = ({ open }: { open: RefObject<(target: ChartTarget) => void
 
 /**
  * The popup of a page, `popup` is rendered once anywhere on it. `opener` gives the click handler that
- * shows the chart of the given nodes under the given title in it, none while there is no indexer.
+ * shows the chart of the given nodes, and the exit earnings of the given safes, under the given title in it, none
+ * while there is no indexer.
  */
 export const useEarningsPopup = () => {
   const available = useAppSelector((store) => store.indexer.available);
   const open = useRef<(target: ChartTarget) => void>(() => undefined);
   return {
-    opener: (title: ReactNode, nodes: string[]) => (available ? () => open.current({ title, nodes }) : undefined),
+    opener: (title: ReactNode, nodes: string[], safes?: string[]) =>
+      available ? () => open.current({ title, nodes, safes }) : undefined,
     popup: <EarningsPopup open={open} />,
   };
 };
@@ -938,7 +996,8 @@ export const NodesEarnings = ({ nodes, id }: { nodes: string[]; id: string }) =>
 
 /**
  * The watchlist's earnings in three sections, each behind a hider with one set of switches for all of
- * its charts: all watched nodes together, then a chart per safe, then a chart per node.
+ * its charts: all watched nodes together, then a chart per safe, then a chart per node. The first two
+ * have the exit earnings of the safes, the charts per node only those of a safe's only exit.
  */
 export const WatchlistEarnings = ({
   nodes,
@@ -954,6 +1013,7 @@ export const WatchlistEarnings = ({
   const safesPeriod = usePeriod('safes', COMPACT_MAX_BARS);
   const popup = useEarningsPopup();
   if (!available || nodes.length === 0) return null;
+  const allSafes = safes.map(({ safe }) => safe);
 
   return (
     <>
@@ -965,8 +1025,9 @@ export const WatchlistEarnings = ({
       >
         <EarningsChart
           nodes={nodes}
+          safes={allSafes}
           period={periodOf(allPeriod)}
-          onOpen={popup.opener('Earnings of all watched nodes', nodes)}
+          onOpen={popup.opener('Earnings of all watched nodes', nodes, allSafes)}
         />
       </Hider>
       {safes.length > 0 && (
@@ -984,9 +1045,10 @@ export const WatchlistEarnings = ({
                   <NodeName>{title}</NodeName>
                   <EarningsChart
                     nodes={safeNodes}
+                    safes={[safe]}
                     compact
                     period={periodOf(safesPeriod)}
-                    onOpen={popup.opener(title, safeNodes)}
+                    onOpen={popup.opener(title, safeNodes, [safe])}
                   />
                 </div>
               );
@@ -1005,9 +1067,19 @@ export const WatchlistEarnings = ({
 
 /**
  * One full width chart of the given nodes under its own hidable title with its switches, as the watchlist's
- * chart of all nodes: the safe's nodes on SAFE INFO, the node on NODE INFO.
+ * chart of all nodes: the safe's nodes and its exit earnings on SAFE INFO, the node on NODE INFO.
  */
-export const EarningsSection = ({ title, id, nodes }: { title: string; id: string; nodes: string[] }) => {
+export const EarningsSection = ({
+  title,
+  id,
+  nodes,
+  safes,
+}: {
+  title: string;
+  id: string;
+  nodes: string[];
+  safes?: string[];
+}) => {
   const available = useAppSelector((store) => store.indexer.available);
   const period = usePeriod(id, MAX_BARS);
   const popup = useEarningsPopup();
@@ -1022,8 +1094,9 @@ export const EarningsSection = ({ title, id, nodes }: { title: string; id: strin
     >
       <EarningsChart
         nodes={nodes}
+        safes={safes}
         period={periodOf(period)}
-        onOpen={popup.opener(title, nodes)}
+        onOpen={popup.opener(title, nodes, safes)}
       />
       {popup.popup}
     </Hider>

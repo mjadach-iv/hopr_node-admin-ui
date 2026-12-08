@@ -24,6 +24,7 @@ import { SafeNodesModal } from '../../components/Modal/watchlist/SafeNodesModal'
 import { AddToWatchlistModal } from '../../components/Modal/watchlist/AddToWatchlistModal';
 import { CreateAliasModal } from '../../components/Modal/node/AddAliasModal';
 import { nodeChartTitle, safeChartTitle, useEarningsPopup, WatchlistEarnings } from '../../components/EarningsChart';
+import { useExitEarnings } from '../../hooks/useExitEarnings';
 
 // Mui
 import Button from '@mui/material/Button';
@@ -272,11 +273,12 @@ function WatchlistPage() {
   const chartPopup = useEarningsPopup();
   const openSafeChart = (safeAddress: string) => {
     const nodes = chartNodesOf(safeAddress);
-    return chartPopup.opener(safeChartTitle(safeAddress, aliases[safeAddress], nodes.length), nodes);
+    return chartPopup.opener(safeChartTitle(safeAddress, aliases[safeAddress], nodes.length), nodes, [safeAddress]);
   };
 
   // Total and Net of every safe in the list, each safe whole as its group row sums it; '-' until all are known
   const listedSafes = Array.from(new Set(watchlist.map(safeOf).filter((safe): safe is string => !!safe)));
+  const exitEarnings = useExitEarnings({ safes: listedSafes });
   const safeTotals = listedSafes.map((safe) => safeTotal(data?.safeFunds[safe]));
   const total = safeTotals.every((value): value is bigint => value !== null)
     ? safeTotals.reduce((sum, value) => sum + value, BigInt(0))
@@ -289,12 +291,13 @@ function WatchlistPage() {
     : null;
   const earned = sumSafeNodes(netNodes, 'redeemed');
   const spent = sumSafeNodes(netNodes, 'spent');
-  const net = earned !== null && spent !== null ? earned - spent : null;
+  const exit = listedSafes.reduce((sum, safe) => sum + exitEarnings.ofSafe(safe), BigInt(0));
+  const net = earned !== null && spent !== null ? earned + exit - spent : null;
   const totals: WalletItem[] = [
     {
       key: 'net',
       label: 'Net',
-      long: 'Net (earned - spent)',
+      long: 'Net (earned + exit earnings - spent)',
       value: net === null ? null : formatEther(net),
       unit: 'wxHOPR',
       broken: spent === null && !!netNodes?.some((node) => node.rpcBroken),

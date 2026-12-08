@@ -48,6 +48,8 @@ export type IndexerStatus = {
   // 0 to 1 from startBlock to latest
   progress: number | null;
   redemptions: number;
+  // PIX rewards the pool paid out, the exit earnings of EarningsSplit
+  pixPayouts: number;
   nodes: IndexerNode[];
 };
 
@@ -58,8 +60,17 @@ export type EarningsBucketSize = '15m' | '1h' | '1d' | '1w';
 export type PayerKind = 'vpnExit' | 'vpnClient' | 'other';
 
 // wei as decimal strings: earned from the CT nodes, from Gnosis VPN exits, from Gnosis VPN clients
-// and from every other node, and spent, the tickets the nodes paid
-export type EarningsSplit = { ct: string; vpnExits: string; vpnClients: string; other: string; spent: string };
+// and from every other node, pix, the exit earnings: the PIX rewards blokli's curvy_vault pays out to
+// safes, and spent, the tickets the nodes paid. Nothing on chain tells the node of a PIX reward, so
+// they count for a safe with a Gnosis VPN exit, and for the exit when it is its safe's only one
+export type EarningsSplit = {
+  ct: string;
+  vpnExits: string;
+  vpnClients: string;
+  other: string;
+  pix: string;
+  spent: string;
+};
 
 export type EarningsBucket = EarningsSplit & {
   // bucket start, unix seconds
@@ -73,6 +84,20 @@ export type EarningsResponse = {
   buckets: EarningsBucket[];
   // per requested node over the whole range, keyed as requested
   totals: Record<string, EarningsSplit>;
+  // wei, the exit earnings in the buckets over the whole range: of the requested safes with an exit
+  // and of the safes whose only exit was requested, each payout once
+  pix: string;
+  // whether any requested safe has an exit or any requested node is its safe's only exit, so the
+  // chart shows exit earnings, also none
+  exitEarnings: boolean;
   // the data covers blocks up to this time, unix seconds
+  syncedTo: number | null;
+};
+
+// wei of every exit earning indexed, keyed as requested: of each requested node that is its safe's
+// only exit and each requested safe with an exit, the others are left out
+export type ExitEarningsResponse = {
+  nodes: Record<string, string>;
+  safes: Record<string, string>;
   syncedTo: number | null;
 };

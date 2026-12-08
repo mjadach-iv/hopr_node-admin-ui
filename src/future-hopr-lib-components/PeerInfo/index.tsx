@@ -8,6 +8,8 @@ import SmallActionButton from '../../future-hopr-lib-components/Button/SmallActi
 import { generateBase64Jazz } from '../../utils/functions';
 import { shortenAddress } from '../../utils/amount';
 import { clipboardAvailable } from '../../utils/clipboard';
+import { VPN_PINK } from '../../utils/colors';
+import { useVpnExits } from '../../hooks/useVpnExits';
 import Tooltip from '../Tooltip/tooltip-fixed-width';
 
 //Mui
@@ -26,10 +28,33 @@ const Container = styled.div`
   display: flex;
   align-items: center;
   min-width: 0;
-  .node-jazz-icon {
+  .node-icon {
+    position: relative;
     flex: 0 0 20px;
     height: 20px;
+  }
+  .node-jazz-icon {
+    display: block;
+    height: 20px;
     width: 20px;
+  }
+  /* a Gnosis VPN exit, at the left edge of its icon, a black border keeps it apart from the colours */
+  .exit-badge {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    font-family: Georgia, 'Times New Roman', Times, serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1;
+    color: ${VPN_PINK};
+    /* drawn under the fill, so the E keeps its full weight and the border shows 2px outside it */
+    -webkit-text-stroke: 4px #000;
+    paint-order: stroke fill;
+    text-shadow: 0 0 3px #000;
+    cursor: default;
   }
   .label {
     display: flex;
@@ -74,14 +99,26 @@ const PeersInfo: React.FC<Props> = (props) => {
   const aliases = useAppSelector((store) => store.app.aliases);
 
   const icon = peerAddress && generateBase64Jazz(peerAddress);
+  const exits = useVpnExits();
+  const exit = !!peerAddress && exits.has(peerAddress.toLowerCase());
 
   return (
     <Container>
-      <img
-        className={`node-jazz-icon node-jazz-icon-present`}
-        src={icon || ''}
-        data-src={peerAddress}
-      />
+      <span className="node-icon">
+        <img
+          className={`node-jazz-icon node-jazz-icon-present`}
+          src={icon || ''}
+          data-src={peerAddress}
+        />
+        {exit && (
+          <Tooltip
+            title="Gnosis VPN exit"
+            notWide
+          >
+            <span className="exit-badge">E</span>
+          </Tooltip>
+        )}
+      </span>
       <Tooltip title={peerAddress}>
         <span
           className={onClick ? 'label opens' : 'label'}

@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import zlib from 'node:zlib';
-import { INDEX_TABLES, INDEX_VERSION, type IndexerDb } from './db';
+import { INDEX_TABLES, INDEX_VERSION, type IndexerDb, type PixContracts } from './db';
 import type { Log } from './sync';
 
 /*
- * A snapshot of the index (channels, redemptions, block_anchors) that ships with the app, so a new
+ * A snapshot of the index (channels, redemptions, block_anchors, pix_payouts) that ships with the app, so a new
  * database starts at the block it was taken at instead of the contract's deployment. It is made on
  * a dev machine with `pnpm indexer:snapshot` (make-snapshot.ts) into indexer/snapshot/, committed,
  * and copied by the build next to service.cjs and server.cjs:
@@ -27,6 +27,9 @@ export type SnapshotMeta = {
   cursorTs: number | null;
   createdAt: number;
   redemptions: number;
+  // the PIX pool it was scanned for, none when blokli named none
+  pix?: PixContracts;
+  pixPayouts?: number;
 };
 
 export const readMeta = (dir: string): SnapshotMeta | null => {
@@ -104,6 +107,12 @@ export const writeSnapshot = ({ dbPath, dir }: { dbPath: string; dir: string }):
     createdAt: Math.floor(Date.now() / 1000),
     redemptions: Number((source.prepare('SELECT COUNT(*) AS n FROM redemptions').get() as { n: number }).n),
   };
+  const pool = value('pix_pool');
+  const token = value('pix_token');
+  if (pool && token) {
+    meta.pix = { pool, token };
+    meta.pixPayouts = Number((source.prepare('SELECT COUNT(*) AS n FROM pix_payouts').get() as { n: number }).n);
+  }
   if (meta.indexVersion !== INDEX_VERSION || !meta.channelsContract || !meta.cursor) {
     source.close();
     throw new Error(`${dbPath} holds no index of INDEX_VERSION ${INDEX_VERSION}`);

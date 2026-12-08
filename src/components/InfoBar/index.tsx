@@ -8,6 +8,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useAppSelector } from '../../store';
 import { selectSafeFunds, sumSafeNodes } from '../../store/selectors/blokli';
 import { shrinkNumber } from '../../utils/amount';
+import { useExitEarnings } from '../../hooks/useExitEarnings';
 import { StatusPill } from '../StatusPill';
 import { RpcError } from '../RpcError';
 
@@ -39,7 +40,8 @@ export const useWallet = () => {
   const safeNodes = useAppSelector((store) => store.blokli.safeNodes.data);
   const redeemed = sumSafeNodes(safeNodes, 'redeemed');
   const spent = sumSafeNodes(safeNodes, 'spent');
-  const net = redeemed !== null && spent !== null ? redeemed - spent : null;
+  const exitEarnings = useExitEarnings({ safes: [info?.hoprNodeSafe] });
+  const net = redeemed !== null && spent !== null ? redeemed + exitEarnings.ofSafe(info?.hoprNodeSafe) - spent : null;
   const rpcBroken = !!safeNodes?.some((node) => node.rpcBroken);
 
   let xDaiLevel: Level = '';
@@ -70,7 +72,7 @@ export const useWallet = () => {
       {
         key: 'net',
         label: 'Net',
-        long: 'Safe net (earned - spent)',
+        long: 'Safe net (earned + exit earnings - spent)',
         value: net === null ? null : formatEther(net),
         unit: 'wxHOPR',
         broken: net === null && rpcBroken,

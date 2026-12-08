@@ -17,6 +17,7 @@ import { LOW_ALLOWANCE, safeAppLink } from '../../utils/safeApp';
 import Section from '../../future-hopr-lib-components/Section';
 import { SubpageTitle } from '../../components/SubpageTitle';
 import { EarningsSection } from '../../components/EarningsChart';
+import { useExitEarnings } from '../../hooks/useExitEarnings';
 import { WithUnit } from '../../components/Unit';
 import Tooltip from '../../future-hopr-lib-components/Tooltip/tooltip-fixed-width';
 import {
@@ -130,7 +131,9 @@ function SafeInfoPage() {
   const totalStaked = safeFunds.total?.formatted ?? null;
   const earned = sumSafeNodes(safeNodes, 'redeemed');
   const spent = sumSafeNodes(safeNodes, 'spent');
-  const net = earned !== null && spent !== null ? earned - spent : null;
+  const exitEarnings = useExitEarnings({ safes: [safeAddress] });
+  const exit = exitEarnings.ofSafe(safeAddress);
+  const net = earned !== null && spent !== null ? earned + exit - spent : null;
   const rpcBroken = spent === null && !!safeNodes?.some((node) => node.rpcBroken);
   const nodesXDai = sumSafeNodes(safeNodes, 'xDai');
   const lowXDaiNodes = safeNodes?.filter((node) => node.xDai && BigInt(node.xDai.value) < LOW_XDAI).length;
@@ -250,8 +253,10 @@ function SafeInfoPage() {
           }
           unit={rpcBroken ? undefined : 'wxHOPR'}
           className={rpcBroken ? 'tone-red' : net === null ? '' : net < BigInt(0) ? 'tone-red' : 'tone-green'}
-          sub="earned - spent"
-          tip={`${toFormatted(net) ?? '-'} wxHOPR the safe's nodes earned beyond what they spent`}
+          sub={exitEarnings.hasSafe(safeAddress) ? 'earned + exit earnings - spent' : 'earned - spent'}
+          tip={`${toFormatted(net) ?? '-'} wxHOPR the safe's nodes earned beyond what they spent${
+            exitEarnings.hasSafe(safeAddress) ? `, with ${formatEther(exit)} wxHOPR exit earnings (PIX rewards)` : ''
+          }`}
         />
         <Kpi
           label="Earned"
@@ -416,6 +421,7 @@ function SafeInfoPage() {
         title="Earnings of the safe"
         id="safe"
         nodes={safeNodeAddressesKey ? safeNodeAddressesKey.split(',') : []}
+        safes={safeAddress ? [safeAddress] : undefined}
       />
     </Section>
   );

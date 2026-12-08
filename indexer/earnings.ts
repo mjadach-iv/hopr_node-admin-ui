@@ -50,36 +50,13 @@ const offsetsOf = (tz: string) => {
 };
 
 /**
- * Sums the redemptions per bucket and per node: earned, split by the channel source that paid the
- * ticket (a CT node first, then what blokli tells about it, see payers.ts), and spent, the tickets
- * the nodes paid. Buckets start on the viewer's clock: days at local midnight, weeks on Monday.
+ * The start of the bucket a unix time falls in, on the clock of the time zone: days at local
+ * midnight, weeks on Monday.
  */
-export const aggregate = ({
-  rows,
-  spentRows,
-  nodes,
-  ctNodes,
-  vpnPayers,
-  bucket,
-  from,
-  to,
-  tz,
-}: {
-  rows: { destination: string; source: string | null; ts: number; amount: string }[];
-  spentRows: { source: string; ts: number; amount: string }[];
-  // as requested, matched to the rows in lowercase
-  nodes: string[];
-  ctNodes: string[];
-  // lowercase addresses of the Gnosis VPN exits and clients
-  vpnPayers: Map<string, PayerKind>;
-  bucket: EarningsBucketSize;
-  from: number;
-  to: number;
-  tz: string;
-}): { buckets: EarningsBucket[]; totals: Record<string, EarningsSplit> } | { error: string } => {
+export const bucketStartOf = (bucket: EarningsBucketSize, tz: string) => {
   const size = BUCKET_SECONDS[bucket];
   const offset = offsetsOf(tz);
-  const startOf = (ts: number) => {
+  return (ts: number) => {
     const local = ts + offset(ts);
     const localStart =
       bucket === '1w'
@@ -88,6 +65,46 @@ export const aggregate = ({
         : Math.floor(local / size) * size;
     return localStart - offset(localStart - offset(ts));
   };
+};
+
+/**
+ * Sums the redemptions per bucket and per node: earned, split by the channel source that paid the
+ * ticket (a CT node first, then what blokli tells about it, see payers.ts), and spent, the tickets
+ * the nodes paid. The exit earnings, the PIX rewards of the given safes, are summed per bucket and
+ * overall, and per node for a safe's only exit (payers.ts). Buckets start on the viewer's clock: days
+ * at local midnight, weeks on Monday.
+ */
+export const aggregate = ({
+  rows,
+  spentRows,
+  pixRows,
+  nodes,
+  ctNodes,
+  vpnPayers,
+  pixNodeOf,
+  bucket,
+  from,
+  to,
+  tz,
+}: {
+  rows: { destination: string; source: string | null; ts: number; amount: string }[];
+  spentRows: { source: string; ts: number; amount: string }[];
+  // each payout once
+  pixRows: { safe: string; ts: number; amount: string }[];
+  // as requested, matched to the rows in lowercase
+  nodes: string[];
+  ctNodes: string[];
+  // lowercase addresses of the Gnosis VPN exits and clients
+  vpnPayers: Map<string, PayerKind>;
+  // the node that counts a safe's PIX, both lowercase
+  pixNodeOf: Map<string, string>;
+  bucket: EarningsBucketSize;
+  from: number;
+  to: number;
+  tz: string;
+}): { buckets: EarningsBucket[]; totals: Record<string, EarningsSplit>; pix: string } | { error: string } => {
+  const size = BUCKET_SECONDS[bucket];
+  const startOf = bucketStartOf(bucket, tz);
   // a local day or week is an hour longer or shorter when the clock changes, so it is found again
   const next = (start: number) => (size < DAY ? start + size : startOf(start + size + 2 * 3600));
 
@@ -102,6 +119,7 @@ export const aggregate = ({
     vpnExits: BigInt(0),
     vpnClients: BigInt(0),
     other: BigInt(0),
+    pix: BigInt(0),
     spent: BigInt(0),
   });
   const sums = starts.map(zero);
@@ -130,16 +148,27 @@ export const aggregate = ({
     const total = totals.get(keyOf.get(row.source) ?? '');
     if (total) total.spent += amount;
   }
+  let pix = BigInt(0);
+  for (const row of pixRows) {
+    const amount = BigInt(row.amount);
+    const index = indexOf.get(startOf(row.ts));
+    if (index !== undefined) sums[index].pix += amount;
+    pix += amount;
+    const total = totals.get(keyOf.get(pixNodeOf.get(row.safe) ?? '') ?? '');
+    if (total) total.pix += amount;
+  }
 
   const strings = (sum: ReturnType<typeof zero>): EarningsSplit => ({
     ct: sum.ct.toString(),
     vpnExits: sum.vpnExits.toString(),
     vpnClients: sum.vpnClients.toString(),
     other: sum.other.toString(),
+    pix: sum.pix.toString(),
     spent: sum.spent.toString(),
   });
   return {
     buckets: starts.map((t, i) => ({ t, ...strings(sums[i]) })),
     totals: Object.fromEntries([...totals].map(([node, sum]) => [node, strings(sum)])),
+    pix: pix.toString(),
   };
 };

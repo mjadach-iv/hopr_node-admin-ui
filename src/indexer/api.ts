@@ -1,6 +1,7 @@
 import type {
   EarningsBucketSize,
   EarningsResponse,
+  ExitEarningsResponse,
   IndexerNode,
   IndexerSettings,
   IndexerSettingsResponse,
@@ -54,20 +55,31 @@ export const removeNode = (address: string) =>
 
 export const getEarnings = ({
   nodes,
+  safes = [],
   bucket,
   from,
   to,
   tz,
 }: {
   nodes: string[];
+  // whose PIX rewards count in full, also the ones no requested node counts
+  safes?: string[];
   bucket: EarningsBucketSize;
   from?: number;
   to?: number;
   tz?: string;
 }) => {
   const query = new URLSearchParams({ nodes: nodes.join(','), bucket });
+  if (safes.length > 0) query.set('safes', safes.join(','));
   if (from !== undefined) query.set('from', String(from));
   if (to !== undefined) query.set('to', String(to));
   if (tz) query.set('tz', tz);
   return call<EarningsResponse>(`earnings?${query}`, {}, 30_000);
+};
+
+export const getExitEarnings = ({ nodes, safes }: { nodes: string[]; safes: string[] }) => {
+  const query = new URLSearchParams();
+  if (nodes.length > 0) query.set('nodes', nodes.join(','));
+  if (safes.length > 0) query.set('safes', safes.join(','));
+  return call<ExitEarningsResponse>(`exit-earnings?${query}`);
 };

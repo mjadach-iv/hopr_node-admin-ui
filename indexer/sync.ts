@@ -1,4 +1,4 @@
-import { createPublicClient, fallback, http, isAddress, type Hex, type PublicClient } from 'viem';
+import { createPublicClient, fallback, http, isAddress, pad, toEventSelector, type Hex, type PublicClient } from 'viem';
 import { getContractAddresses } from '../src/blokli/api';
 import {
   CHANNEL_OPENED,
@@ -8,7 +8,7 @@ import {
   unpack,
   type ChannelState,
 } from '../src/chain/channelState';
-import type { IndexerDb, Redemption, StoredChannel } from './db';
+import type { IndexerDb, PixContracts, PixPayout, Redemption, StoredChannel } from './db';
 import { createPayers } from './payers';
 
 // publicnode, the most capped of the RPCs that scan history, reads at most 10k blocks per eth_getLogs
@@ -28,9 +28,15 @@ const RETRY_MAX_MS = 5 * 60_000;
 const BLOKLI_RETRY_MS = 5 * 60_000;
 const RPC_TIMEOUT = 30_000;
 
+// the pool's payout of a PIX reward, topics[1] and topics[2] are the token and the recipient
+const WITHDRAW = toEventSelector('Withdraw(address,address,uint256)');
+// of the token, topics[1] and topics[2] are from and to
+const TRANSFER = toEventSelector('Transfer(address,address,uint256)');
+
 export type Log = Pick<Console, 'info' | 'warn' | 'error'>;
 
 type RpcLog = {
+  address: string;
   topics: string[];
   data: string;
   blockNumber: string;
@@ -64,9 +70,46 @@ const interpolate = (anchors: Map<number, number>) => {
 };
 
 /**
+ * The PIX rewards of a window: each Withdraw of the token from the pool, with what its recipient
+ * received, the token's Transfer from the pool to it in the same transaction. That is the payout
+ * less the pool's fee; the Withdraw's amount stands in when no Transfer matches.
+ */
+const decodePix = (logs: RpcLog[], { pool, token }: PixContracts, timeOf: (block: number) => number) => {
+  const sorted = [...logs].sort(
+    (a, b) => Number(BigInt(a.blockNumber) - BigInt(b.blockNumber)) || Number(BigInt(a.logIndex) - BigInt(b.logIndex)),
+  );
+  const payoutKey = (entry: RpcLog, recipient: string) => `${entry.transactionHash.toLowerCase()}|${recipient}`;
+  // what the pool sent in a transaction, per recipient, in the order it was sent
+  const sent = new Map<string, bigint[]>();
+  for (const entry of sorted) {
+    if (entry.address.toLowerCase() !== token || entry.topics[0] !== TRANSFER || entry.topics.length < 3) continue;
+    if (topicAddress(entry.topics[1]) !== pool) continue;
+    const key = payoutKey(entry, topicAddress(entry.topics[2]));
+    sent.set(key, [...(sent.get(key) ?? []), BigInt(entry.data)]);
+  }
+  const payouts: PixPayout[] = [];
+  for (const entry of sorted) {
+    if (entry.address.toLowerCase() !== pool || entry.topics[0] !== WITHDRAW || entry.topics.length < 3) continue;
+    if (topicAddress(entry.topics[1]) !== token) continue;
+    const safe = topicAddress(entry.topics[2]);
+    const block = Number(BigInt(entry.blockNumber));
+    payouts.push({
+      txHash: entry.transactionHash.toLowerCase(),
+      logIndex: Number(BigInt(entry.logIndex)),
+      block,
+      ts: timeOf(block),
+      safe,
+      amount: sent.get(payoutKey(entry, safe))?.shift() ?? BigInt(entry.data),
+    });
+  }
+  return payouts;
+};
+
+/**
  * Walks every HoprChannels log of the network from the contract's deployment to the finalized
  * block and keeps the decoded ticket redemptions, so any node's earnings are known the moment it
- * is watched. Each window is committed with the cursor in one transaction and resumed from there.
+ * is watched, and the PIX rewards paid out meanwhile. Each window is committed with the cursor in
+ * one transaction and resumed from there.
  */
 export const createSync = ({
   db,
@@ -127,34 +170,44 @@ export const createSync = ({
     return clients;
   };
 
-  // the channels contract of blokli's network, a different one starts the index over
-  const ensureNetwork = async (blokliUrl: string) => {
+  // the channels contract and PIX pool of blokli's network, a different one starts the index over
+  const ensureNetwork = async (blokliUrl: string): Promise<{ channelsContract: string; pix: PixContracts | null }> => {
     const meta = db.getIndexMeta();
-    if (resolvedFor === blokliUrl && meta.channelsContract) return meta.channelsContract;
-    // blokli is down but has not changed, so the contract is still the stored one
+    const stored = () => ({ channelsContract: meta.channelsContract!, pix: meta.pix });
+    if (resolvedFor === blokliUrl && meta.channelsContract) return stored();
+    // blokli is down but has not changed, so the contracts are still the stored ones
     const sameBlokli = resolvedFor === null && db.resolvedBlokliUrl() === blokliUrl && !!meta.channelsContract;
-    if (sameBlokli && Date.now() - blokliFailedAt < BLOKLI_RETRY_MS) return meta.channelsContract!;
+    if (sameBlokli && Date.now() - blokliFailedAt < BLOKLI_RETRY_MS) return stored();
     try {
       const { network, contracts } = await getContractAddresses({ blokliUrl, timeout: 15_000 });
       if (stopped) throw new Error('Stopped');
       const channelsContract = contracts.channels?.toLowerCase();
       if (!channelsContract || !isAddress(channelsContract)) throw new Error('Blokli lists no channels contract');
-      if (channelsContract !== meta.channelsContract) {
+      const pool = contracts.curvy_vault?.toLowerCase();
+      const token = contracts.token?.toLowerCase();
+      // a blokli that names no pool keeps the one indexed so far
+      const pix = pool && token && isAddress(pool) && isAddress(token) ? { pool, token } : meta.pix;
+      const newPix = pix !== null && (pix.pool !== meta.pix?.pool || pix.token !== meta.pix?.token);
+      if (channelsContract !== meta.channelsContract || newPix) {
         const startBlock = channelsFirstBlock(channelsContract);
-        log.info(`[indexer] indexing ${network} channels ${channelsContract} from block ${startBlock}`);
-        db.startIndex({ channelsContract, network, startBlock });
+        log.info(
+          `[indexer] indexing ${network} channels ${channelsContract}` +
+            (pix ? ` and PIX pool ${pix.pool}` : '') +
+            ` from block ${startBlock}`,
+        );
+        db.startIndex({ channelsContract, network, startBlock, pix });
         channels = null;
       } else if (network !== meta.network) {
         db.setNetwork(network);
       }
       db.setResolvedBlokliUrl(blokliUrl);
       resolvedFor = blokliUrl;
-      return channelsContract;
+      return { channelsContract, pix };
     } catch (e) {
       blokliFailedAt = Date.now();
       if (sameBlokli) {
         log.warn(`[indexer] blokli unreachable, keeps indexing ${meta.channelsContract}: ${errorMessage(e)}`);
-        return meta.channelsContract!;
+        return stored();
       }
       throw new Error(`Blokli did not name the channels contract: ${errorMessage(e)}`);
     }
@@ -162,19 +215,42 @@ export const createSync = ({
 
   const fetchWindow = async (
     { logs: logsClient, blocks: blocksClient }: Clients,
-    channelsContract: string,
+    { channelsContract, pix }: { channelsContract: string; pix: PixContracts | null },
     from: number,
     to: number,
     startBlock: number,
   ) => {
-    const logs = (await logsClient.request({
-      method: 'eth_getLogs',
-      params: [{ address: channelsContract as Hex, fromBlock: toHex(from), toBlock: toHex(to) }],
-    })) as RpcLog[];
-    // the window's end always, so the cursor has a time; every ANCHOR_EVERY block too when tickets were redeemed
+    const range = { fromBlock: toHex(from), toBlock: toHex(to) };
+    const [logs, pixLogs] = await Promise.all([
+      logsClient.request({
+        method: 'eth_getLogs',
+        params: [{ address: channelsContract as Hex, ...range }],
+      }) as Promise<RpcLog[]>,
+      // the pool's Withdraw events of the token and the token's Transfers from the pool, in one request
+      pix
+        ? (logsClient.request({
+            method: 'eth_getLogs',
+            params: [
+              {
+                address: [pix.pool as Hex, pix.token as Hex],
+                topics: [
+                  [WITHDRAW, TRANSFER],
+                  [pad(pix.token as Hex), pad(pix.pool as Hex)],
+                ],
+                ...range,
+              },
+            ],
+          }) as Promise<RpcLog[]>)
+        : Promise.resolve([]),
+    ]);
+    // the window's end always, so the cursor has a time; every ANCHOR_EVERY block too when tickets were
+    // redeemed or PIX paid out
     const anchorBlocks = new Set([to]);
     if (from === startBlock) anchorBlocks.add(from);
-    if (logs.some((entry) => entry.topics[0] === TICKET_REDEEMED)) {
+    if (
+      logs.some((entry) => entry.topics[0] === TICKET_REDEEMED) ||
+      pixLogs.some((entry) => entry.topics[0] === WITHDRAW)
+    ) {
       anchorBlocks.add(from);
       for (let block = Math.ceil(from / ANCHOR_EVERY) * ANCHOR_EVERY; block < to; block += ANCHOR_EVERY) {
         anchorBlocks.add(block);
@@ -187,7 +263,7 @@ export const createSync = ({
         anchors.set(block, Number(timestamp));
       }),
     );
-    return { from, to, logs, anchors };
+    return { from, to, logs, pixLogs, anchors };
   };
 
   // the window's channel changes and redemptions, nothing is written yet
@@ -254,7 +330,8 @@ export const createSync = ({
     const settings = db.getSettings();
     if (settings.rpcUrls.length === 0) throw new Error('No Gnosis RPC configured');
     const rpc = clientsFor(settings.rpcUrls);
-    const channelsContract = await ensureNetwork(settings.blokliUrl);
+    const contracts = await ensureNetwork(settings.blokliUrl);
+    const { channelsContract, pix } = contracts;
     if (stopped) return false;
     const meta = db.getIndexMeta();
     if (meta.cursor === null || meta.startBlock === null) return false;
@@ -278,9 +355,7 @@ export const createSync = ({
     }
     let fetched: Awaited<ReturnType<typeof fetchWindow>>[];
     try {
-      fetched = await Promise.all(
-        windows.map(([from, to]) => fetchWindow(rpc, channelsContract, from, to, meta.startBlock!)),
-      );
+      fetched = await Promise.all(windows.map(([from, to]) => fetchWindow(rpc, contracts, from, to, meta.startBlock!)));
     } catch (e) {
       // too many logs or blocks for the RPCs, a smaller window may pass
       if (windowSize > MIN_WINDOW) {
@@ -292,12 +367,14 @@ export const createSync = ({
       throw e;
     }
     // settings changed meanwhile, e.g. blokli now names another contract
-    if (stopped || db.getIndexMeta().channelsContract !== channelsContract) return true;
+    const current = db.getIndexMeta();
+    if (stopped || current.channelsContract !== channelsContract || current.pix?.pool !== pix?.pool) return true;
 
     channels ??= db.loadChannels();
     for (const window of fetched) {
       const { changed, redemptions } = decode(window.logs, channels, window.anchors);
-      db.commitWindow({ to: window.to, channels: changed, redemptions, anchors: window.anchors });
+      const pixPayouts = pix ? decodePix(window.pixLogs, pix, interpolate(window.anchors)) : [];
+      db.commitWindow({ to: window.to, channels: changed, redemptions, pixPayouts, anchors: window.anchors });
       changed.forEach((channel, channelId) => channels!.set(channelId, channel));
     }
     if (++successes >= GROW_AFTER && windowSize < MAX_WINDOW) {

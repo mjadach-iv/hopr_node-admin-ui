@@ -47,7 +47,9 @@ export const IndexerStatusLine = () => {
     <Line>
       {describeStatus(status)}
       <span className="muted">
-        {`${status.redemptions.toLocaleString()} ticket redemptions of ${status.network ?? 'the network'} indexed, ${
+        {`${status.redemptions.toLocaleString()} ticket redemptions and ${(
+          status.pixPayouts ?? 0
+        ).toLocaleString()} exit earnings payouts of ${status.network ?? 'the network'} indexed, ${
           status.nodes.filter((node) => node.active).length
         } nodes watched`}
       </span>
